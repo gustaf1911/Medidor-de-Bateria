@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#eef0f4">
+<title>Medidor de Bateria</title>
+<style>
+*{box-sizing:border-box;margin:0}
+:root{color-scheme:light;--bg:#eef0f4;--fora:8px 8px 18px #cdd1d9,-8px -8px 18px #fff;--dentro:inset 5px 5px 10px #cdd1d9,inset -5px -5px 10px #fff}
+body{background:var(--bg);color:#2f3742;font-family:system-ui,sans-serif;min-height:100vh;display:flex;justify-content:center;padding:32px 20px}
+main{width:100%;max-width:380px;text-align:center}
+h1{font-size:1rem;font-weight:600;color:#5d6675;margin-bottom:28px}
+#anel{--p:0;--cor:#22c55e;width:240px;height:240px;margin:auto;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--cor) calc(var(--p)*1%),#e2e5eb 0);box-shadow:var(--fora);border:10px solid var(--bg)}
+#anel div{width:184px;height:184px;border-radius:50%;background:var(--bg);display:grid;place-content:center;box-shadow:var(--fora)}
+#pct{font-size:3.6rem;font-weight:700;font-variant-numeric:tabular-nums}
+#estado{margin:28px auto;font-size:1.05rem;font-weight:600;padding:12px 24px;border-radius:999px;width:fit-content;box-shadow:var(--dentro)}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+dl div{border-radius:20px;padding:18px 8px;box-shadow:var(--fora)}
+dt{font-size:.8rem;color:#5d6675;margin-bottom:6px}
+dd{font-size:1.15rem;font-weight:700}
+#nota{margin-top:22px;font-size:.85rem;color:#5d6675;line-height:1.5}
+#completa{margin:28px 0;padding:20px 8px;border-radius:20px;box-shadow:var(--dentro);color:#15703a;font-size:1.35rem;font-weight:700}
+#completa[hidden],#estado[hidden]{display:none}
+.check{color:#15703a;font-size:1.6rem;line-height:1}
+</style>
+</head>
+<body>
+<main>
+  <h1>Medidor de Bateria</h1>
+  <div id="anel"><div><span id="pct">--</span></div></div>
+  <p id="estado" aria-live="polite">Lendo a bateria…</p>
+  <div id="completa" role="status" hidden>CARGA COMPLETA.</div>
+  <dl>
+    <div><dt>Falta carregar</dt><dd id="falta">--</dd></div>
+    <div><dt>Tempo até 100%</dt><dd id="tempo">--</dd></div>
+    <div><dt>Ganho nesta recarga</dt><dd id="ganho">--</dd></div>
+    <div><dt>Acompanhando há</dt><dd id="duracao">--</dd></div>
+  </dl>
+  <p id="nota"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let bat, inicio = null, base = null, ultimo = null;
+
+function formatar(seg) {
+  const min = Math.max(1, Math.round(seg / 60));
+  return min < 60 ? min + ' min' : Math.floor(min / 60) + ' h ' + (min % 60) + ' min';
+}
+
+// Acompanha a sessão de recarga e a velocidade observada
+function registrar() {
+  const nivel = Math.round(bat.level * 100), agora = Date.now();
+  if (!bat.charging) { inicio = base = ultimo = null; return; }
+  if (!inicio) { inicio = { nivel, t: agora }; ultimo = nivel; }
+  if (nivel !== ultimo) {
+    if (!base) base = { nivel, t: agora }; // mede só a partir de uma virada de 1%
+    ultimo = nivel;
+  }
+}
+
+// Retorna [segundos, origem] ou null
+function estimar() {
+  const s = bat.chargingTime;
+  if (Number.isFinite(s) && s > 0) return [s, 'Tempo informado pelo sistema do celular.'];
+  if (base) {
+    const ganho = Math.round(bat.level * 100) - base.nivel;
+    if (ganho >= 1) {
+      const porPonto = (Date.now() - base.t) / 1000 / ganho;
+      return [porPonto * (100 - bat.level * 100), 'Estimativa pela velocidade medida. Acima de 80% a recarga costuma desacelerar.'];
+    }
+  }
+  return null;
+}
+
+function desenhar() {
+  const nivel = Math.round(bat.level * 100);
+  const cheia = bat.charging && nivel >= 100;
+  $('pct').textContent = nivel + '%';
+  $('anel').style.setProperty('--p', nivel);
+  $('anel').style.setProperty('--cor', nivel <= 29 ? '#9b111e' : nivel <= 50 ? '#ffd600' : '#22c55e');
+  $('estado').textContent = cheia ? '✅ Carga completa' : bat.charging ? '⚡ Carregando' : '🔋 Fora da tomada';
+  $('falta').textContent = (100 - nivel) + '%';
+  const e = bat.charging && !cheia ? estimar() : null;
+  $('completa').hidden = !cheia;
+  $('estado').hidden = cheia;
+  $('tempo').innerHTML = cheia ? '<span class="check" role="img" aria-label="Concluído">✓</span>' : !bat.charging ? '--' : e ? '≈ ' + formatar(e[0]) : 'Calculando…';
+  $('ganho').textContent = inicio ? '+' + (nivel - inicio.nivel) + '%' : '--';
+  $('duracao').textContent = inicio ? formatar((Date.now() - inicio.t) / 1000) : '--';
+  $('nota').textContent = e ? e[1] : bat.charging && !cheia ? 'Mantenha a página aberta alguns minutos para medir a velocidade.' : '';
+}
+
+const atualizar = () => { registrar(); desenhar(); };
+
+async function iniciar() {
+  try {
+    bat = await navigator.getBattery();
+  } catch {
+    $('estado').textContent = 'Não foi possível ler a bateria';
+    $('nota').textContent = 'Abra este endereço no Chrome de um celular Android. iPhone, Safari e Firefox não oferecem essa leitura.';
+    return;
+  }
+  ['levelchange', 'chargingchange', 'chargingtimechange'].forEach(ev => bat.addEventListener(ev, atualizar));
+  // Ao voltar para a página, recomeça a medir a velocidade
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { base = null; ultimo = Math.round(bat.level * 100); atualizar(); } });
+  setInterval(atualizar, 5000);
+  atualizar();
+}
+iniciar();
+</script>
+</body>
+</html>
