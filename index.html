@@ -22,9 +22,10 @@ dd{font-size:1.15rem;font-weight:700}
 #nota{margin-top:22px;font-size:.85rem;color:#5d6675;line-height:1.5}
 #completa{margin:28px 0;padding:20px 8px;border-radius:20px;box-shadow:var(--dentro);color:#15703a;font-size:1.35rem;font-weight:700}
 #completa[hidden],#estado[hidden]{display:none}
-.check{color:#15703a;font-size:1.6rem;line-height:1}
 #instalar{margin-top:22px;border:0;border-radius:999px;padding:14px 28px;background:var(--bg);color:#2f3742;font:600 1rem system-ui,sans-serif;box-shadow:var(--fora)}
 #instalar[hidden]{display:none}
+#cartao{margin-bottom:18px;padding:18px 8px;border-radius:20px;box-shadow:var(--fora);color:#5d6675;font-size:.9rem}
+#tempo{color:#2f3742;font-size:1.7rem;font-weight:700;margin-bottom:4px}
 </style>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icone-192.png">
@@ -35,10 +36,9 @@ dd{font-size:1.15rem;font-weight:700}
   <div id="anel"><div><span id="pct">--</span></div></div>
   <p id="estado" aria-live="polite">Lendo a bateria…</p>
   <div id="completa" role="status" hidden>CARGA COMPLETA.</div>
+  <div id="cartao"><p id="tempo">--</p><p>Para a carga completa</p></div>
   <dl>
     <div><dt>Falta carregar</dt><dd id="falta">--</dd></div>
-    <div><dt>Tempo até 100%</dt><dd id="tempo">--</dd></div>
-    <div><dt>Ganho nesta recarga</dt><dd id="ganho">--</dd></div>
     <div><dt>Acompanhando há</dt><dd id="duracao">--</dd></div>
   </dl>
   <p id="nota"></p>
@@ -64,18 +64,27 @@ function registrar() {
   }
 }
 
-// Retorna [segundos, origem] ou null
+const LIMITE = 12 * 3600; // tempos acima disso são erro do aparelho
+
+// Retorna os segundos até 100% ou null
 function estimar() {
   const s = bat.chargingTime;
-  if (Number.isFinite(s) && s > 0) return [s, 'Tempo informado pelo sistema do celular.'];
+  if (s > 0 && s <= LIMITE) return s;
   if (base) {
     const ganho = Math.round(bat.level * 100) - base.nivel;
     if (ganho >= 1) {
-      const porPonto = (Date.now() - base.t) / 1000 / ganho;
-      return [porPonto * (100 - bat.level * 100), 'Estimativa pela velocidade medida. Acima de 80% a recarga costuma desacelerar.'];
+      const resto = (Date.now() - base.t) / 1000 / ganho * (100 - bat.level * 100);
+      if (resto > 0 && resto <= LIMITE) return resto;
     }
   }
   return null;
+}
+
+function porExtenso(seg) {
+  const min = Math.max(1, Math.round(seg / 60)), h = Math.floor(min / 60), m = min % 60;
+  const horas = h ? h + (h === 1 ? ' hora' : ' horas') : '';
+  const minutos = m ? m + (m === 1 ? ' minuto' : ' minutos') : '';
+  return [horas, minutos].filter(Boolean).join(' ');
 }
 
 function desenhar() {
@@ -87,12 +96,8 @@ function desenhar() {
   $('estado').textContent = cheia ? '✅ Carga completa' : bat.charging ? '⚡ Carregando' : '🔋 Fora da tomada';
   $('falta').textContent = (100 - nivel) + '%';
   const e = bat.charging && !cheia ? estimar() : null;
-  $('completa').hidden = !cheia;
-  $('estado').hidden = cheia;
-  $('tempo').innerHTML = cheia ? '<span class="check" role="img" aria-label="Concluído">✓</span>' : !bat.charging ? '--' : e ? '≈ ' + formatar(e[0]) : 'Calculando…';
-  $('ganho').textContent = inicio ? '+' + (nivel - inicio.nivel) + '%' : '--';
+  $('tempo').textContent = cheia ? '✓' : !bat.charging ? '--' : e ? porExtenso(e) : 'Calculando…';
   $('duracao').textContent = inicio ? formatar((Date.now() - inicio.t) / 1000) : '--';
-  $('nota').textContent = e ? e[1] : bat.charging && !cheia ? 'Mantenha a página aberta alguns minutos para medir a velocidade.' : '';
 }
 
 const atualizar = () => { registrar(); desenhar(); };
@@ -106,7 +111,6 @@ async function iniciar() {
     return;
   }
   ['levelchange', 'chargingchange', 'chargingtimechange'].forEach(ev => bat.addEventListener(ev, atualizar));
-  // Ao voltar para a página, recomeça a medir a velocidade
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { base = null; ultimo = Math.round(bat.level * 100); atualizar(); } });
   setInterval(atualizar, 5000);
   atualizar();
